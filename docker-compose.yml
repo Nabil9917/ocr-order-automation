@@ -1,0 +1,18 @@
+services:
+  n8n:
+    image: n8nio/n8n
+    container_name: n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - WEBHOOK_URL=https://YOUR_NGROK_URL
+      - N8N_HOST=YOUR_NGROK_HOST
+      - N8N_PROTOCOL=https
+      - N8N_EDITOR_BASE_URL=https://YOUR_NGROK_URL
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./test_files:/home/node/.n8n-files
+    restart: unless-stopped
+
+volumes:
+  n8n_data:

@@ -1,0 +1,423 @@
+{
+  "name": "Challenge2_Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "upload-page",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1024,
+        -192
+      ],
+      "id": "f9a88707-142e-4666-89eb-d0192a90cafe",
+      "name": "upload-page",
+      "webhookId": "55d84a1d-100b-4eb9-bd04-b28a87e42f6c"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<!DOCTYPE html>\n<html>\n<head>\n    <title>PDF Upload</title>\n</head>\n<body>\n\n<h1>Challenge 2 - PDF Upload</h1>\n\n<form method=\"POST\"\n      action=\"https://clanking-unspoiled-revivable.ngrok-free.dev/webhook/uploadPDF\"\n      enctype=\"multipart/form-data\">\n\n    <input type=\"file\"\n           name=\"pdf\"\n           accept=\".pdf\"\n           required>\n\n    <br><br>\n\n    <button type=\"submit\">\n        Upload PDF\n    </button>\n\n</form>\n\n</body>\n</html>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -816,
+        -192
+      ],
+      "id": "03bafd3b-2051-452c-8360-681a4da82c84",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/files",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "purpose",
+              "value": "ocr"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "pdf"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -304,
+        -352
+      ],
+      "id": "01f6f52d-43ae-4160-9a1b-048473046c40",
+      "name": "Upload to Mistral",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aKeXr1a1cG8dWeVP",
+          "name": "Mistral OCR"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/ocr",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"mistral-ocr-latest\",\n  \"document\": {\n    \"type\": \"document_url\",\n    \"document_url\": \"{{ $json.url }}\"\n  },\n  \"table_format\": \"html\",\n  \"include_image_base64\": true\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -16,
+        -352
+      ],
+      "id": "f2e93851-c092-4220-b15b-9ae297ab79f4",
+      "name": "GET OCR Results",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aKeXr1a1cG8dWeVP",
+          "name": "Mistral OCR"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Extract text and table content from PDF/OCR output\nlet pageText = \"\";\nlet tableHtml = \"\";\n\n// If the PDF contains a pages array\nif ($json.pages) {\n  for (const page of $json.pages) {\n   // Collect regular text from markdown content    \n    if (page.markdown) {\n      pageText += page.markdown + \"\\n\";\n    }\n\n    // Collect HTML tables\n    if (page.tables) {\n      for (const table of page.tables) {\n        if (table.content) {\n          tableHtml += table.content + \"\\n\";\n        }\n      }\n    }\n  }\n}\n\n// Fallback: use plain text if no pages array exists\nif (pageText === \"\" && $json.text) {\n  pageText = $json.text;\n}\n\n// Combine all extracted content into a single text string\nconst text = pageText + \"\\n\" + tableHtml;\n\n\n// 2. Helper function to extract a field value from text\nfunction getValue(label) {\n  const regex = new RegExp(label + \"\\\\s*:\\\\s*(.+)\", \"i\");\n  const result = text.match(regex);\n\n  if (result) {\n    return result[1].trim();\n  }\n\n  return \"\";\n}\n\n\n// 3. Stammdaten extrahieren\nconst customer = getValue(\"customer\");\nconst order_id = getValue(\"order\\\\s*id\");\nconst delivery_date = getValue(\"delivery\\\\s*date\");\n\n\n// 4. Extract item rows from the HTML table\nconst items = [];\n\n// Example row:\n// <tr><td>100123</td><td>5</td></tr>\nconst htmlRowRegex = /<tr>\\s*<td>\\s*([A-Za-z0-9\\-]+)\\s*<\\/td>\\s*<td>\\s*(\\d+)\\s*<\\/td>\\s*<\\/tr>/gi;\n\nlet rowMatch = htmlRowRegex.exec(tableHtml);\n\nwhile (rowMatch !== null) {\n  const sku = rowMatch[1].trim();\n  const qty = Number(rowMatch[2]);\n\n  items.push({\n    sku: sku,\n    qty: qty\n  });\n\n  rowMatch = htmlRowRegex.exec(tableHtml);\n}\n\n\nreturn {\n  json: {\n    customer: customer,\n    order_id: order_id,\n    delivery_date: delivery_date,\n    items: items\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        -208
+      ],
+      "id": "137527c4-8b6f-43bf-916f-f8df78c69053",
+      "name": "Information Extractor"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the extracted order data from the Information Extractor node\nconst order = $(\"Information Extractor\").first().json;\n// Read all rows from the lookup CSV file\nconst csvRows = $input.all().map(item => item.json);\n\nconst lookup = {};\n\n// Convert CSV rows into a key-value lookup table\nfor (const row of csvRows) {\n  lookup[String(row.sku).trim()] = {\n    weight: Number(row.weight),\n    unit: String(row.unit).trim(),\n  };\n}\n\nfor (const item of order.items) {\n  const sku = String(item.sku).trim();\n\n  if (sku.startsWith(\"1\") && lookup[sku]) {\n    item.weight = lookup[sku].weight;\n    item.unit = lookup[sku].unit;\n  }\n}\n\nreturn [\n  {\n    json: order,\n  },\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        -352
+      ],
+      "id": "fb8de5c8-4510-4428-85fe-6fcb1357fe12",
+      "name": "SKU Lookup"
+    },
+    {
+      "parameters": {
+        "jsCode": "const order = $json;\n\nconst approvalUrl = \"https://clanking-unspoiled-revivable.ngrok-free.dev/webhook/approval-page\";\n\nconst itemRows = order.items.map((item, index) => `\n<tr>\n  <td><input name=\"items[${index}][sku]\" value=\"${item.sku || \"\"}\"></td>\n  <td><input name=\"items[${index}][qty]\" value=\"${item.qty || \"\"}\"></td>\n  <td><input name=\"items[${index}][weight]\" value=\"${item.weight || \"\"}\"></td>\n  <td><input name=\"items[${index}][unit]\" value=\"${item.unit || \"\"}\"></td>\n</tr>\n`).join(\"\");\n\nconst html = `\n<!DOCTYPE html>\n<html>\n<head>\n  <title>Order Approval</title>\n</head>\n<body>\n  <h1>Order Approval</h1>\n\n  <form method=\"POST\" action=\"${approvalUrl}\">\n    <label>Customer:</label><br>\n    <input name=\"customer\" value=\"${order.customer || \"\"}\"><br><br>\n\n    <label>Order ID:</label><br>\n    <input name=\"order_id\" value=\"${order.order_id || \"\"}\"><br><br>\n\n    <label>Delivery Date:</label><br>\n    <input name=\"delivery_date\" value=\"${order.delivery_date || \"\"}\"><br><br>\n\n    <h2>Items</h2>\n    <table border=\"1\" cellpadding=\"5\">\n      <tr>\n        <th>SKU</th>\n        <th>Qty</th>\n        <th>Weight</th>\n        <th>Unit</th>\n      </tr>\n      ${itemRows}\n    </table>\n\n    <br>\n    <label>Approver Email:</label><br>\n    <input name=\"approved_by\" type=\"email\" required><br><br>\n\n    <button type=\"submit\" name=\"decision\" value=\"approved\">Approve</button>\n    <button type=\"submit\" name=\"decision\" value=\"rejected\">Reject</button>\n  </form>\n</body>\n</html>\n`;\n\nreturn [\n  {\n    json: {\n      html\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        -352
+      ],
+      "id": "5cedae23-b759-46cb-b47e-ca3dc5f6bdc8",
+      "name": "Creat Approval Page"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.mistral.ai/v1/files/{{ $json.id }}/url",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "expiry",
+              "value": "24"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -160,
+        -352
+      ],
+      "id": "a66d26a3-9bec-4d66-9c90-b31fb2dd1e38",
+      "name": "Get Signed URL",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aKeXr1a1cG8dWeVP",
+          "name": "Mistral OCR"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fileSelector": "/home/node/.n8n-files/lookup.csv",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        336,
+        -208
+      ],
+      "id": "f3db5149-26d1-4ce4-8bfd-9d5ac82a3cf7",
+      "name": "Read/Write Files from Disk"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        -352
+      ],
+      "id": "1ecf9b5e-1f10-4cee-b2c0-b40cdc16a4b6",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\n\nconst items = [];\n\nfor (const key of Object.keys(body)) {\n  const match = key.match(/^items\\[(\\d+)\\]\\[(.+)\\]$/);\n\n  if (match) {\n    const index = Number(match[1]);\n    const field = match[2];\n\n    if (!items[index]) items[index] = {};\n\n    items[index][field] = body[key];\n  }\n}\n\nconst cleanItems = items.map(item => {\n  const clean = {\n    sku: String(item.sku || \"\").trim(),\n    qty: Number(item.qty)\n  };\n\n  if (item.weight !== undefined && item.weight !== \"\") {\n    clean.weight = Number(item.weight);\n  }\n\n  if (item.unit !== undefined && item.unit !== \"\") {\n    clean.unit = String(item.unit).trim();\n  }\n\n  return clean;\n});\n\nconst finalJson = {\n  customer: body.customer,\n  order_id: body.order_id,\n  delivery_date: body.delivery_date,\n  items: cleanItems,\n  approved_by: body.approved_by,\n  approved_at: new Date().toISOString(),\n  decision: body.decision\n};\n\nreturn [\n  {\n    json: finalJson\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -224
+      ],
+      "id": "151edf63-4a00-47ed-a834-7148a1c1cc2d",
+      "name": "Final JSON"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "uploadPDF",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -496,
+        -192
+      ],
+      "id": "b2742bf3-8b7e-4066-9233-34b4932ac826",
+      "name": "PDF Upload",
+      "webhookId": "e19d6145-0293-4c1b-b879-91f1dd0b01b9"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        960,
+        -224
+      ],
+      "id": "2f8c26d9-a5b9-4550-8d45-cd094cb575e2",
+      "name": "Approval Page Response"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "approval-page",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        1232,
+        -224
+      ],
+      "id": "0fbd8aa6-5321-4223-bd0d-64231c6ed8c8",
+      "name": "Approval Submit",
+      "webhookId": "389b8e10-629e-4384-86f3-0d7b6e0fdfdc"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1648,
+        -224
+      ],
+      "id": "de1a080a-30f5-41da-824c-2e8093b2a657",
+      "name": "Final JSON Response"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "upload-page": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Mistral": {
+      "main": [
+        [
+          {
+            "node": "Get Signed URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET OCR Results": {
+      "main": [
+        [
+          {
+            "node": "Information Extractor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Information Extractor": {
+      "main": [
+        [
+          {
+            "node": "Read/Write Files from Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SKU Lookup": {
+      "main": [
+        [
+          {
+            "node": "Creat Approval Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Creat Approval Page": {
+      "main": [
+        [
+          {
+            "node": "Approval Page Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Signed URL": {
+      "main": [
+        [
+          {
+            "node": "GET OCR Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read/Write Files from Disk": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "SKU Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final JSON": {
+      "main": [
+        [
+          {
+            "node": "Final JSON Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF Upload": {
+      "main": [
+        [
+          {
+            "node": "Upload to Mistral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval Submit": {
+      "main": [
+        [
+          {
+            "node": "Final JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Berlin",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "a0c7356a-5159-480a-b1f1-bd46a0923650",
+  "meta": {
+    "instanceId": "045c425c743467f8dc7d91ade3353240c08c18b5235058cb088ff043a5c86c2d"
+  },
+  "id": "gg5OgDVDtgg4fcIn",
+  "tags": []
+}
